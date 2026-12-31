@@ -4,7 +4,6 @@ import {
     Button,
     Card,
     CardContent,
-    CircularProgress,
     Dialog,
     DialogActions,
     IconButton,
@@ -35,10 +34,33 @@ import LabelSelect from "@/shared/components/LabelSelect.tsx";
 import LabelDialog from "@/shared/components/LabelDialog.tsx";
 import ViewEditField from "@/shared/components/ViewEditField.tsx";
 
-import BreakReminderPip from "@/shared/components/BreakReminderPip.tsx";
+import BreakReminderPip, {
+    PIP_HEIGHT_COMPACT,
+    PIP_HEIGHT_WITH_BUTTON,
+} from "@/shared/components/BreakReminderPip.tsx";
+import CycleButton from "@/shared/components/CycleButton.tsx";
 
 import {useBreakReminder} from "@/features/attendance/useBreakReminder.ts";
 import {useDocumentPip} from "@/shared/hooks/useDocumentPip.ts";
+
+const SHOW_CYCLE_BUTTON_KEY = "tickbun.pip.showCycleButton";
+
+/** Whether the PiP timer window shows the Start / Finish button (default: yes). */
+function readShowCycleButton() {
+    try {
+        return localStorage.getItem(SHOW_CYCLE_BUTTON_KEY) !== "false";
+    } catch {
+        return true;
+    }
+}
+
+function writeShowCycleButton(show: boolean) {
+    try {
+        localStorage.setItem(SHOW_CYCLE_BUTTON_KEY, String(show));
+    } catch (error) {
+        console.warn("Failed to save PiP button preference:", error);
+    }
+}
 
 interface Props {
     session: Session | null;
@@ -126,7 +148,18 @@ export default function AttendanceCard(
 
     useTimeUpNotification(isTimeUp, timeSettingMinutes);
 
-    const pip = useDocumentPip({width: 300, height: 320, title: "TickBun"});
+    const [showCycleButton, setShowCycleButton] = useState(readShowCycleButton);
+
+    const handleShowCycleButtonChange = (show: boolean) => {
+        setShowCycleButton(show);
+        writeShowCycleButton(show);
+    };
+
+    const pip = useDocumentPip({
+        width: 300,
+        height: showCycleButton ? PIP_HEIGHT_WITH_BUTTON : PIP_HEIGHT_COMPACT,
+        title: "TickBun",
+    });
 
     const handleOpenPip = () => {
         if (withReminder) {
@@ -345,32 +378,12 @@ export default function AttendanceCard(
 
 
                     <Box>
-                        <Button
-                            fullWidth
-                            variant="contained"
-                            color={
-                                isActive
-                                    ? "secondary"
-                                    : "primary"
-                            }
-                            onClick={
-                                isActive
-                                    ? handleClockOut
-                                    : handleClockIn
-                            }
-                            disabled={sessionLoading}
-                        >
-                            {sessionLoading && (
-                                <CircularProgress
-                                    size={20}
-                                    sx={{mr: 1}}
-                                />
-                            )}
-
-                            {isActive
-                                ? "Finish"
-                                : "Start"}
-                        </Button>
+                        <CycleButton
+                            isActive={isActive}
+                            loading={sessionLoading}
+                            onStart={handleClockIn}
+                            onFinish={handleClockOut}
+                        />
                     </Box>
 
                 </Stack>
@@ -390,6 +403,11 @@ export default function AttendanceCard(
                     now={now}
                     onDurationChange={setTimeSetting}
                     onDismiss={dismissTimeUp}
+                    sessionLoading={sessionLoading}
+                    onStart={handleClockIn}
+                    onFinish={handleClockOut}
+                    showCycleButton={showCycleButton}
+                    onShowCycleButtonChange={handleShowCycleButtonChange}
                 />
             )}
 

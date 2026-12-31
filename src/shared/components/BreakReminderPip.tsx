@@ -10,6 +10,7 @@ import {
     LinearProgress,
     Slider,
     Stack,
+    Switch,
     ToggleButton,
     ToggleButtonGroup,
     Typography,
@@ -23,8 +24,24 @@ import {
     MIN_DURATION_MINUTES,
     STEP_MINUTES,
 } from "@/features/attendance/useBreakReminder.ts";
+import CycleButton from "@/shared/components/CycleButton.tsx";
 
 const QUICK_DURATIONS = [30, 60, 90];
+
+/** PiP window height without / with the Start / Finish button. */
+export const PIP_HEIGHT_COMPACT = 360;
+export const PIP_HEIGHT_WITH_BUTTON = 410;
+
+/** Resize the PiP window's height by `delta`; returns false if refused. */
+function resizeWindow(win: Window, delta: number) {
+    try {
+        win.resizeBy(0, delta);
+        return true;
+    } catch (error) {
+        console.warn("Failed to resize timer window:", error);
+        return false;
+    }
+}
 
 interface Props {
     pipWindow: Window;
@@ -37,6 +54,11 @@ interface Props {
     now: number;
     onDurationChange: (minutes: number) => void;
     onDismiss: () => void;
+    sessionLoading: boolean;
+    onStart: () => void;
+    onFinish: () => void;
+    showCycleButton: boolean;
+    onShowCycleButtonChange: (show: boolean) => void;
 }
 
 function formatClock(ms: number) {
@@ -62,7 +84,7 @@ export default function BreakReminderPip({pipWindow, ...props}: Props) {
     return createPortal(
         <CacheProvider value={cache}>
             <CssBaseline/>
-            <PipContent {...props}/>
+            <PipContent pipWindow={pipWindow} {...props}/>
         </CacheProvider>,
         pipWindow.document.body
     );
@@ -70,6 +92,7 @@ export default function BreakReminderPip({pipWindow, ...props}: Props) {
 
 function PipContent(
     {
+        pipWindow,
         isActive,
         isTimeUp,
         withReminder,
@@ -79,8 +102,31 @@ function PipContent(
         now,
         onDurationChange,
         onDismiss,
-    }: Omit<Props, "pipWindow">
+        sessionLoading,
+        onStart,
+        onFinish,
+        showCycleButton,
+        onShowCycleButtonChange,
+    }: Props
 ) {
+    /**
+     * Show / hide the Start / Finish button and resize the window to
+     * PIP_HEIGHT_WITH_BUTTON / PIP_HEIGHT_COMPACT. A window the user already
+     * made tall enough (or small enough) is left as is.
+     * resizeBy needs a user gesture in the PiP window, which this switch
+     * click provides; if the browser refuses, only visibility changes.
+     */
+    const handleShowCycleButtonChange = (show: boolean) => {
+        const target = show ? PIP_HEIGHT_WITH_BUTTON : PIP_HEIGHT_COMPACT;
+        const delta = target - pipWindow.innerHeight;
+        const needsResize = show ? delta > 0 : delta < 0;
+
+        if (needsResize) {
+            resizeWindow(pipWindow, delta);
+        }
+        onShowCycleButtonChange(show);
+    };
+
     const isRunning = isActive && startedAt !== null && deadline !== null;
     const remaining = isRunning ? deadline - now : 0;
     const isDue = isRunning && remaining <= 0;
@@ -165,6 +211,33 @@ function PipContent(
                 durationMinutes={durationMinutes}
                 onDurationChange={onDurationChange}
             />
+
+            <Box display="flex" justifyContent="space-between" alignItems="center">
+                <Typography variant="caption" color="text.secondary">
+                    Start / Finish button
+                </Typography>
+                <Switch
+                    size="small"
+                    checked={showCycleButton}
+                    onChange={(event) => handleShowCycleButtonChange(event.target.checked)}
+                    slotProps={{
+                        input: {
+                            "aria-label": "Show start / finish button"
+                        }
+                    }}
+                />
+            </Box>
+
+            {showCycleButton && (
+                <Box>
+                    <CycleButton
+                        isActive={isActive}
+                        loading={sessionLoading}
+                        onStart={onStart}
+                        onFinish={onFinish}
+                    />
+                </Box>
+            )}
         </Box>
     );
 }
