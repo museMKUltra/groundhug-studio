@@ -4,15 +4,17 @@ import {
     Button,
     Card,
     CardContent,
-    CircularProgress,
     Dialog,
     DialogActions,
+    IconButton,
     DialogContent,
     DialogTitle,
     Stack,
     Switch,
+    Tooltip,
     Typography,
 } from "@mui/material";
+import PictureInPictureAltIcon from "@mui/icons-material/PictureInPictureAlt";
 import dayjs from "dayjs";
 import type {AxiosError} from "axios";
 
@@ -32,7 +34,33 @@ import LabelSelect from "@/shared/components/LabelSelect.tsx";
 import LabelDialog from "@/shared/components/LabelDialog.tsx";
 import ViewEditField from "@/shared/components/ViewEditField.tsx";
 
-import {useTickBunExtension} from "@/features/attendance/infrastructure/extension/useTickBunExtension.ts";
+import BreakReminderPip, {
+    PIP_HEIGHT_COMPACT,
+    PIP_HEIGHT_WITH_BUTTON,
+} from "@/shared/components/BreakReminderPip.tsx";
+import CycleButton from "@/shared/components/CycleButton.tsx";
+
+import {useBreakReminder} from "@/features/attendance/useBreakReminder.ts";
+import {useDocumentPip} from "@/shared/hooks/useDocumentPip.ts";
+
+const SHOW_CYCLE_BUTTON_KEY = "tickbun.pip.showCycleButton";
+
+/** Whether the PiP timer window shows the Start / Finish button (default: yes). */
+function readShowCycleButton() {
+    try {
+        return localStorage.getItem(SHOW_CYCLE_BUTTON_KEY) !== "false";
+    } catch {
+        return true;
+    }
+}
+
+function writeShowCycleButton(show: boolean) {
+    try {
+        localStorage.setItem(SHOW_CYCLE_BUTTON_KEY, String(show));
+    } catch (error) {
+        console.warn("Failed to save PiP button preference:", error);
+    }
+}
 
 interface Props {
     session: Session | null;
@@ -112,10 +140,37 @@ export default function AttendanceCard(
         withReminder,
         setWithReminder,
         timeSettingMinutes,
-        finishTimer,
-    } = useTickBunExtension(session);
+        setTimeSetting,
+        startedAt,
+        deadline,
+        now,
+    } = useBreakReminder(session);
 
     useTimeUpNotification(isTimeUp, timeSettingMinutes);
+
+    const [showCycleButton, setShowCycleButton] = useState(readShowCycleButton);
+
+    const handleShowCycleButtonChange = (show: boolean) => {
+        setShowCycleButton(show);
+        writeShowCycleButton(show);
+    };
+
+    const pip = useDocumentPip({
+        width: 300,
+        height: showCycleButton ? PIP_HEIGHT_WITH_BUTTON : PIP_HEIGHT_COMPACT,
+        title: "TickBun",
+    });
+
+    const handleOpenPip = () => {
+        if (withReminder) {
+            requestNotificationPermission();
+        }
+
+        pip.open().catch((error) => {
+            console.error("Failed to open timer window:", error);
+            showError("Unable to open the timer window");
+        });
+    };
 
     const getClockInAndOutRequest = (): ClockInAndOutRequest => {
         const req: ClockInAndOutRequest = {labelId};
@@ -145,18 +200,10 @@ export default function AttendanceCard(
     };
 
     const handleClockOut = async () => {
-        const finishingSessionId = session?.id;
-
         resetLocalTime();
 
         try {
             await clockOut(getClockInAndOutRequest());
-
-            if (finishingSessionId !== undefined) {
-                finishTimer(finishingSessionId).catch((error) => {
-                    console.error("Failed to finish TickBun timer:", error);
-                });
-            }
 
             resetForm();
 
@@ -188,7 +235,7 @@ export default function AttendanceCard(
                     <Stack>
 
                         {/* Break Reminder */}
-                        {timeSettingMinutes && <Box
+                        <Box
                             sx={{
                                 display: "flex",
                                 flexDirection: "column",
@@ -205,30 +252,50 @@ export default function AttendanceCard(
                                     color="text.secondary"
                                 >
                                     {withReminder
-                                        ? `Remind me after ${timeSettingMinutes ?? "--"} minutes`
+                                        ? `Remind me after ${timeSettingMinutes} minutes`
                                         : "Focus without reminder"
                                     }
                                 </Typography>
-                                <Switch
-                                    size="small"
-                                    checked={withReminder}
-                                    onChange={(event) => {
-                                        if (event.target.checked) {
-                                            requestNotificationPermission();
-                                        }
+                                <Box display="flex" alignItems="center">
+                                    {pip.isSupported && (
+                                        <Tooltip
+                                            title={pip.pipWindow
+                                                ? "Close timer window"
+                                                : "Open timer window"}
+                                        >
+                                            <IconButton
+                                                size="small"
+                                                color={pip.pipWindow ? "primary" : "default"}
+                                                onClick={pip.pipWindow ? pip.close : handleOpenPip}
+                                                aria-label={pip.pipWindow
+                                                    ? "Close timer window"
+                                                    : "Open timer window"}
+                                            >
+                                                <PictureInPictureAltIcon fontSize="small"/>
+                                            </IconButton>
+                                        </Tooltip>
+                                    )}
+                                    <Switch
+                                        size="small"
+                                        checked={withReminder}
+                                        onChange={(event) => {
+                                            if (event.target.checked) {
+                                                requestNotificationPermission();
+                                            }
 
-                                        setWithReminder(
-                                            event.target.checked
-                                        );
-                                    }}
-                                    slotProps={{
-                                        input: {
-                                            "aria-label": "Enable break reminder"
-                                        }
-                                    }}
-                                />
+                                            setWithReminder(
+                                                event.target.checked
+                                            );
+                                        }}
+                                        slotProps={{
+                                            input: {
+                                                "aria-label": "Enable break reminder"
+                                            }
+                                        }}
+                                    />
+                                </Box>
                             </Box>
-                        </Box>}
+                        </Box>
 
 
                         <ViewEditField
@@ -311,37 +378,38 @@ export default function AttendanceCard(
 
 
                     <Box>
-                        <Button
-                            fullWidth
-                            variant="contained"
-                            color={
-                                isActive
-                                    ? "secondary"
-                                    : "primary"
-                            }
-                            onClick={
-                                isActive
-                                    ? handleClockOut
-                                    : handleClockIn
-                            }
-                            disabled={sessionLoading}
-                        >
-                            {sessionLoading && (
-                                <CircularProgress
-                                    size={20}
-                                    sx={{mr: 1}}
-                                />
-                            )}
-
-                            {isActive
-                                ? "Finish"
-                                : "Start"}
-                        </Button>
+                        <CycleButton
+                            isActive={isActive}
+                            loading={sessionLoading}
+                            onStart={handleClockIn}
+                            onFinish={handleClockOut}
+                        />
                     </Box>
 
                 </Stack>
             </CardContent>
 
+
+            {/* Floating timer (Document PiP) */}
+            {pip.pipWindow && (
+                <BreakReminderPip
+                    pipWindow={pip.pipWindow}
+                    isActive={isActive}
+                    isTimeUp={isTimeUp}
+                    withReminder={withReminder}
+                    durationMinutes={timeSettingMinutes}
+                    startedAt={startedAt}
+                    deadline={deadline}
+                    now={now}
+                    onDurationChange={setTimeSetting}
+                    onDismiss={dismissTimeUp}
+                    sessionLoading={sessionLoading}
+                    onStart={handleClockIn}
+                    onFinish={handleClockOut}
+                    showCycleButton={showCycleButton}
+                    onShowCycleButtonChange={handleShowCycleButtonChange}
+                />
+            )}
 
             {/* Time's Up Dialog */}
             <Dialog
@@ -356,7 +424,7 @@ export default function AttendanceCard(
                 <DialogContent>
                     <Typography>
                         You've been focusing for{" "}
-                        {timeSettingMinutes ?? "--"} minutes.
+                        {timeSettingMinutes} minutes.
                         It's time to take a break.
                     </Typography>
                 </DialogContent>
